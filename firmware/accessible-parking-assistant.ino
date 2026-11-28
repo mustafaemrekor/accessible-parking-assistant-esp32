@@ -22,9 +22,12 @@ const int MIN_DIST_CM        = 2;
 const int MAX_DIST_CM        = 400;
 const int SAFE_DIST_CM       = 120;
 const int CRIT_DIST_CM       = 40;
-const unsigned long ECHO_TIMEOUT_US    = 26000;
-const unsigned long SENSOR_INTERVAL_MS = 60;
-const unsigned long BLINK_INTERVAL_MS  = 250;
+const unsigned long ECHO_TIMEOUT_US    = 25000;
+const unsigned long SENSOR_INTERVAL_MS = 50;
+const unsigned long BLINK_INTERVAL_MS  = 500;
+
+int currentSensorIndex = 0;
+int dL = MAX_DIST_CM, dC = MAX_DIST_CM, dR = MAX_DIST_CM;
 
 Adafruit_ILI9341 tft = Adafruit_ILI9341(TFT_CS, TFT_DC, TFT_RST);
 Adafruit_NeoPixel ring(NUM_LEDS, RING_PIN, NEO_GRB + NEO_KHZ800);
@@ -61,9 +64,11 @@ void setLedRing(int level, int minDist) {
 
   if (minDist <= CRIT_DIST_CM) {
     color = ring.Color(255, 0, 0);
-  } else if (minDist <= SAFE_DIST_CM) {
+  }
+  else if (minDist <= SAFE_DIST_CM) {
     color = ring.Color(255, 180, 0);
-  } else {
+  }
+  else {
     color = ring.Color(0, 255, 0);
   }
 
@@ -171,28 +176,23 @@ void drawRadarArcs(int dL, int dC, int dR) {
 }
 
 void updateTelemetry(int yPos, int val) {
-  tft.fillRect(168, yPos, 140, 22, ILI9341_BLACK);
+  tft.setTextColor(getZoneColor(val), ILI9341_BLACK);
   tft.setTextSize(2);
-  tft.setTextColor(getZoneColor(val));
   tft.setCursor(168, yPos);
   tft.print(val);
-  tft.print(" cm");
+  tft.print(" cm  ");
 }
 
 void updateAlertAndLed(int minDist) {
   int ledLevel = 0;
   int currentAlert = getZone(minDist);
-
   if (currentAlert == 2) {
     ledLevel = constrain(map(minDist, MIN_DIST_CM, CRIT_DIST_CM, 10, 6), 6, 10);
-    if (millis() - lastBlinkTime >= BLINK_INTERVAL_MS) {
+    if (prevAlertState != 2) {
+      tft.fillRoundRect(165, 155, 145, 72, 6, ILI9341_RED);
+      blinkState = true;
       lastBlinkTime = millis();
-      blinkState = !blinkState;
-      uint16_t boxColor = blinkState ? ILI9341_RED : ILI9341_WHITE;
-      uint16_t txtColor = blinkState ? ILI9341_WHITE : ILI9341_RED;
-
-      tft.fillRoundRect(165, 155, 145, 72, 6, boxColor);
-      tft.setTextColor(txtColor);
+      tft.setTextColor(ILI9341_WHITE, ILI9341_RED);
       tft.setTextSize(2);
       tft.setCursor(182, 168);
       tft.print("DUR!");
@@ -200,12 +200,28 @@ void updateAlertAndLed(int minDist) {
       tft.setCursor(182, 198);
       tft.print("Uyari Seviyesi: %");
       tft.print(ledLevel * 10);
+      tft.print(" ");
     }
-  } else if (currentAlert == 1) {
+    else if (millis() - lastBlinkTime >= BLINK_INTERVAL_MS) {
+      lastBlinkTime = millis();
+      blinkState = !blinkState;
+      uint16_t txtColor = blinkState ? ILI9341_WHITE : ILI9341_BLACK;
+      tft.setTextColor(txtColor, ILI9341_RED);
+      tft.setTextSize(2);
+      tft.setCursor(182, 168);
+      tft.print("DUR!");
+      tft.setTextSize(1);
+      tft.setCursor(182, 198);
+      tft.print("Uyari Seviyesi: %");
+      tft.print(ledLevel * 10);
+      tft.print(" ");
+    }
+  }
+  else if (currentAlert == 1) {
     ledLevel = constrain(map(minDist, CRIT_DIST_CM + 1, SAFE_DIST_CM, 5, 1), 1, 5);
     if (prevAlertState != 1 || ledLevel != prevLedLevel) {
       tft.fillRoundRect(165, 155, 145, 72, 6, ILI9341_YELLOW);
-      tft.setTextColor(ILI9341_BLACK);
+      tft.setTextColor(ILI9341_BLACK, ILI9341_YELLOW);
       tft.setTextSize(2);
       tft.setCursor(192, 172);
       tft.print("DIKKAT!");
@@ -213,58 +229,65 @@ void updateAlertAndLed(int minDist) {
       tft.setCursor(185, 200);
       tft.print("Uyari Seviyesi: %");
       tft.print(ledLevel * 10);
+      tft.print(" ");
     }
-  } else {
+  }
+  else {
     ledLevel = 0;
     if (prevAlertState != 0) {
       tft.fillRoundRect(165, 155, 145, 72, 6, ILI9341_DARKGREEN);
-      tft.setTextColor(ILI9341_WHITE);
+      tft.setTextColor(ILI9341_WHITE, ILI9341_DARKGREEN);
       tft.setTextSize(2);
       tft.setCursor(192, 172);
       tft.print("GUVENLI");
-      tft.setTextSize(1);
       tft.setCursor(198, 200);
+      tft.setTextSize(1);
       tft.print("Yol Acik");
     }
   }
-
   setLedRing(ledLevel, minDist);
   prevAlertState = currentAlert;
 }
 
 void loop() {
   bool isReverse = digitalRead(GEAR_PIN);
-
   if (isReverse != prevReverseState) {
     prevReverseState = isReverse;
     prevDistL = prevDistC = prevDistR = -1;
     prevZoneL = prevZoneC = prevZoneR = -1;
     prevAlertState = -1;
     prevLedLevel = -1;
-
+    currentSensorIndex = 0;
+    dL = dC = dR = MAX_DIST_CM;
     if (isReverse) {
       drawStaticDashboard();
-    } else {
+    }
+    else {
       setLedRing(0, MAX_DIST_CM);
       drawStandbyScreen();
     }
   }
-
   if (!isReverse) return;
 
   if (millis() - lastSensorReadTime >= SENSOR_INTERVAL_MS) {
     lastSensorReadTime = millis();
 
-    int dL = readDistanceCM(TRIG_L, ECHO_L);
-    int dC = readDistanceCM(TRIG_C, ECHO_C);
-    int dR = readDistanceCM(TRIG_R, ECHO_R);
+    if (currentSensorIndex == 0) {
+      dL = readDistanceCM(TRIG_L, ECHO_L);
+      if (abs(dL - prevDistL) >= 2) { updateTelemetry(48, dL); prevDistL = dL; }
+    }
+    else if (currentSensorIndex == 1) {
+      dC = readDistanceCM(TRIG_C, ECHO_C);
+      if (abs(dC - prevDistC) >= 2) { updateTelemetry(88, dC); prevDistC = dC; }
+    }
+    else {
+      dR = readDistanceCM(TRIG_R, ECHO_R);
+      if (abs(dR - prevDistR) >= 2) { updateTelemetry(128, dR); prevDistR = dR; }
+    }
 
-    if (abs(dL - prevDistL) >= 2) { updateTelemetry(48, dL); prevDistL = dL; }
-    if (abs(dC - prevDistC) >= 2) { updateTelemetry(88, dC); prevDistC = dC; }
-    if (abs(dR - prevDistR) >= 2) { updateTelemetry(128, dR); prevDistR = dR; }
+    currentSensorIndex = (currentSensorIndex + 1) % 3;
 
     drawRadarArcs(dL, dC, dR);
-
     int minDist = min(dL, min(dC, dR));
     updateAlertAndLed(minDist);
   }
